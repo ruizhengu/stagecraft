@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: "en-US"
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+
+  path_filters:
+    - "!**/*.meta"
+    - "!assets/**"
+    - "!Library/**"
+    - "!Temp/**"
+    - "!Obj/**"
+    - "!Logs/**"
+
+  path_instructions:
+    - path: "Runtime/**/*.cs"
+      instructions: |
+        This is a Unity UPM runtime package (Stagecraft, targeting Unity 6000.0 with Input System, XR Interaction Toolkit, and Newtonsoft.Json) under `namespace Stagecraft`.
+        - Unity & lifecycle safety: verify XRI event listeners are unregistered on disposal/cleanup, destroyed `UnityEngine.Object` references are handled safely, and editor-only APIs are guarded with `#if UNITY_EDITOR`.
+        - Schema & backwards compatibility: preserve JSON action plan compatibility (`stagecraftId` primary with `vektorId` and `intenXionId` fallbacks, `NullValueHandling.Ignore` on optional/legacy fields, `CultureInfo.InvariantCulture` for float/vector parsing and formatting, and consistent `XrActionPlan.CurrentSchemaVersion` validation).
+        - Determinism & timeouts: ensure coroutine actions honor `timeoutSeconds`, respect explicit `XrDriverMode`, and return structured `XrActionResult` status/failure details rather than silently failing.
+        - Avoid introducing non-Stagecraft branding (e.g., `Vektor`) outside intentional legacy fallback fields.
+
+    - path: "Tests/**/*.cs"
+      instructions: |
+        Verify NUnit / Unity Test Framework tests clean up created `GameObject` instances in `finally` blocks, dispose `ActionRunner` / listeners when applicable, avoid flaky timing dependencies, and keep test assertions deterministic.
+
+    - path: "**/*.asmdef"
+      instructions: |
+        Verify assembly names (`Stagecraft.Runtime`, `Stagecraft.Tests`), `rootNamespace: "Stagecraft"`, precompiled/assembly references, and that test assemblies include `UNITY_INCLUDE_TESTS` in `defineConstraints` with `autoReferenced: false`.
+
+    - path: "package.json"
+      instructions: |
+        Verify Unity Package Manager manifest validity, semantic versioning, `com.varenna.stagecraft` package metadata, and dependency versions.
+
+    - path: "README.md"
+      instructions: |
+        Ensure code snippets, JSON plan examples, driver modes, object ID resolution order, Unity menu paths, and repository layout match the current `Runtime/` and `Tests/` implementation.
+
+chat:
+  auto_reply: true
