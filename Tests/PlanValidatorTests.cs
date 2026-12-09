@@ -435,6 +435,36 @@ namespace Stagecraft
             StringAssert.Contains(@"""field"": ""parameters.unknownKey""", json);
         }
 
+        [Test]
+        public void ObjectRefHasAnyIdentifierChecksAllIdentifierFields()
+        {
+            Assert.IsFalse(new XrObjectRef().HasAnyIdentifier());
+            Assert.IsFalse(new XrObjectRef { name = "   " }.HasAnyIdentifier());
+            Assert.IsTrue(new XrObjectRef { stagecraftId = "cube-01" }.HasAnyIdentifier());
+            Assert.IsTrue(new XrObjectRef { vektorId = "legacy-1" }.HasAnyIdentifier());
+            Assert.IsTrue(new XrObjectRef { intenXionId = "legacy-2" }.HasAnyIdentifier());
+            Assert.IsTrue(new XrObjectRef { scenePath = "Root/Cube" }.HasAnyIdentifier());
+            Assert.IsTrue(new XrObjectRef { name = "Cube" }.HasAnyIdentifier());
+        }
+
+        [Test]
+        public void ActionSpecResolveDriverModeMatchesDefaultAndLegacyRules()
+        {
+            var defaultMove = XrActionSpec.Create(XrActionKind.MoveController, "m1");
+            Assert.AreEqual(XrDriverMode.DirectTransform, defaultMove.ResolveDriverMode(out var explicit1));
+            Assert.IsFalse(explicit1);
+
+            var defaultSelect = XrActionSpec.Create(XrActionKind.SelectEnter, "s1");
+            Assert.AreEqual(XrDriverMode.XRInteractionManager, defaultSelect.ResolveDriverMode(out var explicit2));
+            Assert.IsFalse(explicit2);
+
+            var legacyKeyboard = XrActionSpec.Create(XrActionKind.MoveControllerTo, "m2");
+            legacyKeyboard.driverMode = XrDriverMode.DirectTransform;
+            legacyKeyboard.parameters["keyboardFallback"] = "true";
+            Assert.AreEqual(XrDriverMode.XRDeviceSimulatorKeyboard, legacyKeyboard.ResolveDriverMode(out var explicit3));
+            Assert.IsTrue(explicit3);
+        }
+
         static XrActionPlan ValidWaitPlan()
         {
             var plan = new XrActionPlan { planId = "valid-plan" };

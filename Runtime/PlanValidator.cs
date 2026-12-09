@@ -233,11 +233,11 @@ namespace Stagecraft
                 if (float.IsNaN(action.timeoutSeconds) || float.IsInfinity(action.timeoutSeconds) || action.timeoutSeconds <= 0f)
                     ctx.AddError(XrValidationErrorCodes.InvalidTimeout, "timeoutSeconds", $"timeoutSeconds must be a finite number greater than 0, got {action.timeoutSeconds}.");
 
-                var hasActionTarget = action.target != null && HasAnyIdentifier(action.target);
+                var hasActionTarget = action.target != null && action.target.HasAnyIdentifier();
                 if (action.target != null && !hasActionTarget)
                     ctx.AddError(XrValidationErrorCodes.EmptyObjectRef, "target", "target reference must specify at least one identifier (stagecraftId, vektorId, intenXionId, scenePath, or name).");
 
-                var hasActionController = action.controller != null && HasAnyIdentifier(action.controller);
+                var hasActionController = action.controller != null && action.controller.HasAnyIdentifier();
                 if (action.controller != null && !hasActionController)
                     ctx.AddError(XrValidationErrorCodes.EmptyObjectRef, "controller", "controller reference must specify at least one identifier (stagecraftId, vektorId, intenXionId, scenePath, or name).");
 
@@ -252,7 +252,7 @@ namespace Stagecraft
 
                     if (driverModeValid)
                     {
-                        var resolvedDriverMode = ResolveDriverMode(action);
+                        var resolvedDriverMode = action.ResolveDriverMode(out _);
                         ValidateDriverModeCompatibility(ctx, resolvedDriverMode);
                         ValidateRequiredReferences(ctx, resolvedDriverMode, hasActionTarget, hasStickyTarget, hasStickyController);
                     }
@@ -440,32 +440,6 @@ namespace Stagecraft
                    TryParseFiniteFloat(pieces[2], out _);
         }
 
-        static XrDriverMode ResolveDriverMode(XrActionSpec action)
-        {
-            if (TryGetParameter(action, "keyboardFallback", out var fallbackValue) && bool.TryParse(fallbackValue, out var useKeyboard) && useKeyboard)
-                return XrDriverMode.XRDeviceSimulatorKeyboard;
-
-            if (action.driverMode.HasValue)
-                return action.driverMode.Value;
-
-            if (action.type == XrActionKind.SelectEnter || action.type == XrActionKind.SelectExit ||
-                action.type == XrActionKind.Activate || action.type == XrActionKind.Deactivate)
-            {
-                return XrDriverMode.XRInteractionManager;
-            }
-
-            return XrDriverMode.DirectTransform;
-        }
-
-        static bool HasAnyIdentifier(XrObjectRef reference)
-        {
-            return !string.IsNullOrWhiteSpace(reference.stagecraftId) ||
-                   !string.IsNullOrWhiteSpace(reference.vektorId) ||
-                   !string.IsNullOrWhiteSpace(reference.intenXionId) ||
-                   !string.IsNullOrWhiteSpace(reference.scenePath) ||
-                   !string.IsNullOrWhiteSpace(reference.name);
-        }
-
         static bool TryGetParameter(XrActionSpec action, string key, out string value)
         {
             if (action.parameters != null && action.parameters.TryGetValue(key, out value))
@@ -475,7 +449,7 @@ namespace Stagecraft
             return false;
         }
 
-        static bool TryParseKey(string value, out Key key)
+        internal static bool TryParseKey(string value, out Key key)
         {
             if (!string.IsNullOrEmpty(value) && Enum.TryParse(value, out key) && Enum.IsDefined(typeof(Key), key) && key != Key.None)
                 return true;

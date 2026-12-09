@@ -199,6 +199,133 @@ namespace Stagecraft
             }
         }
 
+        [UnityTest]
+        public IEnumerator ActionRunnerFailsFastOnInvalidPlanWithoutCallingDriver()
+        {
+            var driver = new StubDriver();
+            var controller = new GameObject("Ctrl");
+            var target = new GameObject("Tgt");
+            try
+            {
+                var plan = new XrActionPlan { planId = "invalid-plan" };
+                var validAction = XrActionSpec.Create(XrActionKind.SelectEnter, "sel-1");
+                validAction.driverMode = XrDriverMode.XRInteractionManager;
+                validAction.controller = XrObjectRef.FromGameObject(controller);
+                validAction.target = XrObjectRef.FromGameObject(target);
+                plan.actions.Add(validAction);
+
+                var badAction = XrActionSpec.Create(XrActionKind.Wait, "wait-1");
+                badAction.parameters["unknownParam"] = "1";
+                plan.actions.Add(badAction);
+
+                using (var runner = new ActionRunner(driver: driver))
+                {
+                    yield return runner.Execute(plan);
+
+                    Assert.AreEqual(XrActionStatus.Failed, runner.LastResult.status);
+                    Assert.IsEmpty(runner.LastResult.actions);
+                    Assert.IsNotNull(runner.LastResult.validationErrors);
+                    Assert.AreEqual(1, runner.LastResult.validationErrors.Count);
+                    Assert.AreEqual(XrValidationErrorCodes.UnknownParameter, runner.LastResult.validationErrors[0].code);
+                    Assert.AreEqual(0, driver.SelectEnterCalls);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(controller);
+                Object.DestroyImmediate(target);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ActionRunnerAcceptsCustomPlanValidator()
+        {
+            var validator = new RejectAllValidator();
+            var plan = new XrActionPlan { planId = "custom-validator" };
+            plan.actions.Add(XrActionSpec.Create(XrActionKind.Wait, "wait-1"));
+
+            using (var runner = new ActionRunner(validator: validator))
+            {
+                yield return runner.Execute(plan);
+
+                Assert.AreEqual(XrActionStatus.Failed, runner.LastResult.status);
+                Assert.IsEmpty(runner.LastResult.actions);
+                Assert.IsNotNull(runner.LastResult.validationErrors);
+                Assert.AreEqual("CUSTOM_ERROR", runner.LastResult.validationErrors[0].code);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ValidPlanOmitsValidationErrorsInResultJson()
+        {
+            var plan = new XrActionPlan { planId = "valid-json" };
+            var wait = XrActionSpec.Create(XrActionKind.Wait, "wait-1");
+            wait.parameters["duration"] = "0.01";
+            plan.actions.Add(wait);
+
+            using (var runner = new ActionRunner())
+            {
+                yield return runner.Execute(plan);
+
+                Assert.IsTrue(runner.LastResult.Succeeded);
+                Assert.IsNull(runner.LastResult.validationErrors);
+                StringAssert.DoesNotContain("validationErrors", runner.LastResult.ToJson());
+            }
+        }
+
+        [Test]
+        public void FluentBuilderGrabWorkflowPassesStrictValidation()
+        {
+            var origin = new GameObject("XR Origin");
+            var controller = new GameObject("Right Controller");
+            var target = new GameObject("Target");
+            try
+            {
+                var builder = new ActionBuilder()
+                    .NavigateTo(origin, target)
+                    .MoveControllerTo(controller, target)
+                    .GrabHold(0.1f)
+                    .MoveUp(0.1f)
+                    .RotateLeft(0.1f)
+                    .Trigger()
+                    .ReleaseAllKeys();
+
+                var validation = new PlanValidator().Validate(builder.Plan);
+
+                Assert.IsTrue(validation.IsValid, validation.ToJson());
+                var sawActivateWithSelectHeld = false;
+                foreach (var action in builder.Plan.actions)
+                {
+                    if (action.type == XrActionKind.Activate)
+                    {
+                        Assert.IsTrue(action.parameters.TryGetValue("selectHeld", out var held) && held == "true", "Expected selectHeld=true on post-grab Activate.");
+                        sawActivateWithSelectHeld = true;
+                    }
+                    else if (action.type != XrActionKind.MoveControllerTo)
+                    {
+                        Assert.IsFalse(action.parameters.ContainsKey("selectHeld"), $"Unexpected selectHeld on {action.type}.");
+                    }
+                }
+                Assert.IsTrue(sawActivateWithSelectHeld);
+            }
+            finally
+            {
+                Object.DestroyImmediate(origin);
+                Object.DestroyImmediate(controller);
+                Object.DestroyImmediate(target);
+            }
+        }
+
+        sealed class RejectAllValidator : IPlanValidator
+        {
+            public XrPlanValidationResult Validate(XrActionPlan plan)
+            {
+                var result = new XrPlanValidationResult();
+                result.errors.Add(new XrValidationIssue { code = "CUSTOM_ERROR", message = "Rejected by custom validator." });
+                return result;
+            }
+        }
+
         sealed class StubDriver : IXrActionDriver
         {
             public int SelectEnterCalls { get; private set; }

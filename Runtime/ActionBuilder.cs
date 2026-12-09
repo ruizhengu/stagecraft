@@ -216,7 +216,7 @@ namespace Stagecraft
             var action = XrActionSpec.Create(kind);
             action.target = XrObjectRef.FromGameObject(target);
             action.controller = XrObjectRef.FromGameObject(controller);
-            if (m_Grabbed)
+            if (m_Grabbed && (kind == XrActionKind.MoveControllerTo || kind == XrActionKind.Activate))
                 action.parameters["selectHeld"] = "true";
             return action;
         }

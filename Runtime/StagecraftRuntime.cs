@@ -57,6 +57,15 @@ namespace Stagecraft
             return intenXionId;
         }
 
+        public bool HasAnyIdentifier()
+        {
+            return !string.IsNullOrWhiteSpace(stagecraftId) ||
+                   !string.IsNullOrWhiteSpace(vektorId) ||
+                   !string.IsNullOrWhiteSpace(intenXionId) ||
+                   !string.IsNullOrWhiteSpace(scenePath) ||
+                   !string.IsNullOrWhiteSpace(name);
+        }
+
         public static XrObjectRef FromGameObject(GameObject obj)
         {
             if (obj == null)
@@ -93,6 +102,28 @@ namespace Stagecraft
                 id = string.IsNullOrEmpty(id) ? Guid.NewGuid().ToString("N") : id,
                 type = kind
             };
+        }
+
+        public XrDriverMode ResolveDriverMode(out bool explicitDriverMode)
+        {
+            explicitDriverMode = driverMode.HasValue;
+
+            if (parameters != null && parameters.TryGetValue("keyboardFallback", out var fallbackValue) &&
+                bool.TryParse(fallbackValue, out var useKeyboard) && useKeyboard)
+            {
+                return XrDriverMode.XRDeviceSimulatorKeyboard;
+            }
+
+            if (driverMode.HasValue)
+                return driverMode.Value;
+
+            if (type == XrActionKind.SelectEnter || type == XrActionKind.SelectExit ||
+                type == XrActionKind.Activate || type == XrActionKind.Deactivate)
+            {
+                return XrDriverMode.XRInteractionManager;
+            }
+
+            return XrDriverMode.DirectTransform;
         }
     }
 
@@ -178,6 +209,8 @@ namespace Stagecraft
         public XrActionStatus status = XrActionStatus.Pending;
         public List<XrActionResult> actions = new List<XrActionResult>();
         public List<string> warnings = new List<string>();
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<XrValidationIssue> validationErrors;
 
         public bool Succeeded => status == XrActionStatus.Passed;
 
@@ -730,19 +763,26 @@ namespace Stagecraft
         readonly IXrActionDriver m_Driver;
         readonly ObservationRecorder m_Recorder;
         readonly AssertionEvaluator m_Assertions;
+        readonly IPlanValidator m_Validator;
         readonly bool m_OwnsRecorder;
         GameObject m_CurrentTarget;
         GameObject m_CurrentController;
 
         public XrExecutionResult LastResult { get; private set; }
 
-        public ActionRunner(ObjectResolver resolver = null, IXrActionDriver driver = null, ObservationRecorder recorder = null, AssertionEvaluator assertions = null)
+        public ActionRunner(
+            ObjectResolver resolver = null,
+            IXrActionDriver driver = null,
+            ObservationRecorder recorder = null,
+            AssertionEvaluator assertions = null,
+            IPlanValidator validator = null)
         {
             m_Resolver = resolver ?? new ObjectResolver();
             m_Driver = driver ?? new InteractorDriver();
             m_OwnsRecorder = recorder == null;
             m_Recorder = recorder ?? new ObservationRecorder();
             m_Assertions = assertions ?? new AssertionEvaluator();
+            m_Validator = validator ?? new PlanValidator();
         }
 
         public void Dispose()
@@ -760,19 +800,16 @@ namespace Stagecraft
                 status = XrActionStatus.Passed
             };
 
-            if (plan == null)
+            var validation = m_Validator.Validate(plan);
+            if (!validation.IsValid)
             {
                 LastResult.status = XrActionStatus.Failed;
-                LastResult.warnings.Add("Cannot execute a null action plan.");
+                LastResult.validationErrors = validation.errors;
                 yield break;
             }
 
-            if (plan.schemaVersion != XrActionPlan.CurrentSchemaVersion)
-            {
-                LastResult.status = XrActionStatus.Failed;
-                LastResult.warnings.Add(XrActionPlan.UnsupportedSchemaMessage(plan.schemaVersion));
+            if (plan == null || plan.actions == null)
                 yield break;
-            }
 
             foreach (var action in plan.actions)
             {
@@ -816,7 +853,7 @@ namespace Stagecraft
             result.controllerName = controller != null ? controller.name : null;
 
             var failed = false;
-            var driverMode = ResolveDriverMode(action, out var explicitDriverMode);
+            var driverMode = action.ResolveDriverMode(out var explicitDriverMode);
             result.driverMode = driverMode.ToString();
             Func<string, bool> fail = message =>
             {
@@ -871,7 +908,7 @@ namespace Stagecraft
                         m_Driver.Deactivate, TestLib.ReleaseAllKeys, "keyboard release");
                     break;
                 case XrActionKind.MoveController:
-                    if (driverMode == XrDriverMode.XRDeviceSimulatorKeyboard && TryParseKey(String(action, "keyFallback", null), out var moveKey))
+                    if (driverMode == XrDriverMode.XRDeviceSimulatorKeyboard && PlanValidator.TryParseKey(String(action, "keyFallback", null), out var moveKey))
                     {
                         yield return TestLib.MoveHold(moveKey, Float(action, "duration", 0.1f));
                     }
@@ -886,7 +923,7 @@ namespace Stagecraft
                     }
                     break;
                 case XrActionKind.RotateController:
-                    if (driverMode == XrDriverMode.XRDeviceSimulatorKeyboard && TryParseKey(String(action, "keyFallback", null), out var rotateKey))
+                    if (driverMode == XrDriverMode.XRDeviceSimulatorKeyboard && PlanValidator.TryParseKey(String(action, "keyFallback", null), out var rotateKey))
                     {
                         yield return TestLib.MoveHold(rotateKey, Float(action, "duration", 0.1f));
                     }
@@ -989,25 +1026,6 @@ namespace Stagecraft
             yield return routine;
         }
 
-        static XrDriverMode ResolveDriverMode(XrActionSpec action, out bool explicitDriverMode)
-        {
-            explicitDriverMode = action.driverMode.HasValue;
-
-            if (Bool(action, "keyboardFallback", false))
-                return XrDriverMode.XRDeviceSimulatorKeyboard;
-
-            if (action.driverMode.HasValue)
-                return action.driverMode.Value;
-
-            if (action.type == XrActionKind.SelectEnter || action.type == XrActionKind.SelectExit ||
-                action.type == XrActionKind.Activate || action.type == XrActionKind.Deactivate)
-            {
-                return XrDriverMode.XRInteractionManager;
-            }
-
-            return XrDriverMode.DirectTransform;
-        }
-
         IEnumerator RunWithTimeout(IEnumerator routine, float timeoutSeconds, Action onTimeout)
         {
             var started = Time.time;
@@ -1086,15 +1104,6 @@ namespace Stagecraft
             }
 
             return fallback;
-        }
-
-        static bool TryParseKey(string value, out Key key)
-        {
-            if (!string.IsNullOrEmpty(value) && Enum.TryParse(value, out key))
-                return true;
-
-            key = Key.None;
-            return false;
         }
     }
 

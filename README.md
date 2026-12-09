@@ -192,6 +192,18 @@ Resolution order is:
 
 Name lookup is intentionally last because duplicate names are common in Unity scenes. Use `Tools > Stagecraft > Seed Missing IDs` in the Unity editor to add IDs to XR interactables.
 
+## Plan Validation
+
+`ActionRunner.Execute` validates every `XrActionPlan` before running any actions. Invalid plans fail fast with zero side effects and populate `LastResult.validationErrors` (omitted from JSON when valid).
+
+You can also validate plans standalone without running them:
+
+```csharp
+var validation = new PlanValidator().Validate(plan);
+if (!validation.IsValid)
+    Debug.LogError(validation.ToJson());
+```
+
 ## Results
 
 `ActionRunner` returns an `XrExecutionResult` with:
@@ -199,6 +211,7 @@ Name lookup is intentionally last because duplicate names are common in Unity sc
 - plan status and schema version
 - per-action status, elapsed time, driver mode, target/controller names
 - warnings for fallback behavior
+- structured `validationErrors` when pre-flight plan validation fails
 - structured failure codes/messages
 - observations captured from XR interaction events and transform records
 
@@ -213,9 +226,11 @@ Debug.Log(runner.LastResult.ToJson());
 ```text
 Runtime/
   ActionBuilder.cs          # compatibility fluent API
+  PlanValidator.cs          # strict static plan validator & issue types
   TestLib.cs                # XR Device Simulator keyboard helpers
   StagecraftRuntime.cs      # schema, resolver, runner, observations, assertions
 Tests/
+  PlanValidatorTests.cs     # static plan validation unit tests
   StagecraftRuntimeTests.cs # focused Unity runtime tests
 ```
 
